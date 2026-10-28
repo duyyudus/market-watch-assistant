@@ -33,6 +33,8 @@ from bot_worker.services.external_providers import request_with_retry
 from common.market import MarketResolvedSymbolRequest
 
 COINGECKO_MISSING_API_KEY_ERROR = "COINGECKO_API_KEY is required for CoinGecko market data"
+COINGECKO_MARKETS_URL = "https://api.coingecko.com/api/v3/coins/markets"
+COINGECKO_MARKETS_MAX_IDS = 250
 MISSED_CATALYST_ACTION_TTL = timedelta(hours=24)
 
 
@@ -130,6 +132,35 @@ def _coingecko_headers(api_key: str | None) -> dict[str, str]:
     if not api_key:
         raise ValueError(COINGECKO_MISSING_API_KEY_ERROR)
     return {"x-cg-demo-api-key": api_key}
+
+
+async def _fetch_coingecko_markets(
+    coin_ids: list[str],
+    *,
+    api_key: str | None,
+    client: object,
+) -> dict[str, dict[str, object]]:
+    """Fetch /coins/markets rows for many ids with as few requests as possible."""
+    headers = _coingecko_headers(api_key)
+    rows: dict[str, dict[str, object]] = {}
+    for start in range(0, len(coin_ids), COINGECKO_MARKETS_MAX_IDS):
+        chunk = coin_ids[start : start + COINGECKO_MARKETS_MAX_IDS]
+        response = await request_with_retry(
+            provider="coingecko",
+            method="GET",
+            url=COINGECKO_MARKETS_URL,
+            client=client,
+            headers=headers,
+            params={
+                "vs_currency": "usd",
+                "ids": ",".join(chunk),
+                "price_change_percentage": "24h",
+                "per_page": len(chunk),
+            },
+        )
+        for item in response.json():
+            rows[str(item.get("id"))] = item
+    return rows
 
 
 def _route_market_symbols(
@@ -287,19 +318,47 @@ async def fetch_market_moves_with_stats(
                 for request in crypto_symbols
             ],
         ]
+        def provider_order_for(request: MarketResolvedSymbolRequest) -> list[str]:
+            if not request.provider:
+                return crypto_provider_order
+            return list(
+                dict.fromkeys(
+                    provider.lower()
+                    for provider in (request.provider, request.fallback_provider)
+                    if provider
+                )
+            )
+
+        def coingecko_id_for(request: MarketResolvedSymbolRequest) -> str:
+            if request.provider == "coingecko" and request.provider_symbol:
+                return request.provider_symbol
+            symbol = request.symbol.upper()
+            return normalized_map.get(symbol.removesuffix("USDT"), symbol.lower())
+
+        # Batch every symbol whose primary provider is CoinGecko into one request so a
+        # pipeline cycle costs one CoinGecko call instead of one per watchlisted coin.
+        coingecko_rows: dict[str, dict[str, object]] = {}
+        coingecko_batch_error: Exception | None = None
+        primary_coingecko_ids = list(
+            dict.fromkeys(
+                coingecko_id_for(request)
+                for request in crypto_requests
+                if provider_order_for(request)[:1] == ["coingecko"]
+            )
+        )
+        if primary_coingecko_ids and coingecko_api_key:
+            try:
+                coingecko_rows = await _fetch_coingecko_markets(
+                    primary_coingecko_ids,
+                    api_key=coingecko_api_key,
+                    client=active_client,
+                )
+            except Exception as exc:  # noqa: BLE001 - surfaced per symbol below
+                coingecko_batch_error = exc
+
         for request in crypto_requests:
             symbol = request.symbol.upper()
-            provider_order = (
-                list(
-                    dict.fromkeys(
-                        provider.lower()
-                        for provider in (request.provider, request.fallback_provider)
-                        if provider
-                    )
-                )
-                if request.provider
-                else crypto_provider_order
-            )
+            provider_order = provider_order_for(request)
             fetched_crypto_move = False
             for index, provider in enumerate(provider_order):
                 is_last_provider = index == len(provider_order) - 1
@@ -320,28 +379,24 @@ async def fetch_market_moves_with_stats(
                         fetched_crypto_move = True
                         break
                     if provider == "coingecko":
-                        if request.provider == "coingecko" and request.provider_symbol:
-                            coin_id = request.provider_symbol
-                        else:
-                            coin_id = normalized_map.get(
-                                symbol.removesuffix("USDT"),
-                                symbol.lower(),
+                        coin_id = coingecko_id_for(request)
+                        if coin_id in primary_coingecko_ids:
+                            if coingecko_batch_error is not None:
+                                raise coingecko_batch_error
+                            # The batch is skipped without a key; report that per symbol.
+                            _coingecko_headers(coingecko_api_key)
+                        elif coin_id not in coingecko_rows:
+                            coingecko_rows.update(
+                                await _fetch_coingecko_markets(
+                                    [coin_id],
+                                    api_key=coingecko_api_key,
+                                    client=active_client,
+                                )
                             )
-                        response = await request_with_retry(
-                            provider="coingecko",
-                            method="GET",
-                            url="https://api.coingecko.com/api/v3/coins/markets",
-                            client=active_client,
-                            headers=_coingecko_headers(coingecko_api_key),
-                            params={
-                                "vs_currency": "usd",
-                                "ids": coin_id,
-                                "price_change_percentage": "24h",
-                            },
-                        )
+                        row = coingecko_rows.get(coin_id)
                         moves.append(
                             parse_coingecko_market_move(
-                                response.json(),
+                                [row] if row else [],
                                 symbol=symbol,
                                 window=window,
                             )

@@ -809,6 +809,48 @@ async def test_market_fetch_uses_configured_crypto_provider_order() -> None:
 
 
 @pytest.mark.asyncio
+async def test_market_fetch_batches_coingecko_symbols_into_one_request() -> None:
+    class MarketClient:
+        def __init__(self) -> None:
+            self.requests: list[tuple[str, dict[str, object]]] = []
+
+        async def get(self, url: str, **kwargs: object) -> httpx.Response:
+            self.requests.append((url, kwargs))
+            if "binance" in url:
+                raise AssertionError("Binance should not be called when CoinGecko succeeds")
+            response = httpx.Response(
+                200,
+                json=[
+                    {"id": "bitcoin", "price_change_percentage_24h": 4.2},
+                    {"id": "ethereum", "price_change_percentage_24h": -1.5},
+                    {"id": "solana", "price_change_percentage_24h": 9.0},
+                ],
+            )
+            response.request = httpx.Request("GET", url)
+            return response
+
+    client = MarketClient()
+    result = await fetch_market_moves_with_stats(
+        symbols=["BTC", "ETH", "SOL"],
+        window="1d",
+        vnstock_base_url="https://vn.example",
+        symbol_map={"BTC": "bitcoin", "ETH": "ethereum", "SOL": "solana"},
+        crypto_provider="coingecko",
+        crypto_fallback_provider="binance",
+        coingecko_api_key="demo-key",
+        client=client,
+    )
+
+    assert [(move.asset_symbol, move.price_change_pct) for move in result.moves] == [
+        ("BTC", 4.2),
+        ("ETH", -1.5),
+        ("SOL", 9.0),
+    ]
+    assert len(client.requests) == 1
+    assert client.requests[0][1]["params"]["ids"] == "bitcoin,ethereum,solana"
+
+
+@pytest.mark.asyncio
 async def test_market_fetch_uses_resolved_provider_symbols_directly() -> None:
     class MarketClient:
         def __init__(self) -> None:
