@@ -920,29 +920,22 @@ class OpenRouterChatProvider:
                         "type": "json_schema",
                         "json_schema": fallback_schema,
                     }
-                    response = await request_with_retry(
-                        provider="openrouter_chat",
-                        method="POST",
-                        url=url,
-                        retry_policy=PROVIDER_RETRY_POLICIES["openrouter_chat"],
-                        client=client,
-                        headers=headers,
-                        json=payload,
-                    )
                     try:
-                        response.raise_for_status()
+                        response = await request_with_retry(
+                            provider="openrouter_chat",
+                            method="POST",
+                            url=url,
+                            retry_policy=PROVIDER_RETRY_POLICIES["openrouter_chat"],
+                            client=client,
+                            headers=headers,
+                            json=payload,
+                        )
                     except httpx.HTTPStatusError as retry_exc:
-                        body = response.text[:1000]
                         raise ValueError(
-                            "OpenRouter chat completion failed with "
-                            f"HTTP {response.status_code}: {body}"
+                            f"OpenRouter chat completion failed: {retry_exc}"
                         ) from retry_exc
                 else:
-                    body = response.text[:1000]
-                    raise ValueError(
-                        "OpenRouter chat completion failed with "
-                        f"HTTP {response.status_code}: {body}"
-                    ) from exc
+                    raise ValueError(f"OpenRouter chat completion failed: {exc}") from exc
         data = response.json()
         content = data["choices"][0]["message"]["content"]
         analysis = parse_structured_response_content(content, schema_model)

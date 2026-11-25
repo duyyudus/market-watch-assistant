@@ -261,6 +261,25 @@ async def test_provider_retry_returns_304_without_raising_status_error() -> None
 
 
 @pytest.mark.asyncio
+async def test_provider_retry_status_error_message_includes_response_body() -> None:
+    body = {"error": {"message": "Request path cannot be relayed", "code": 400}}
+    client = SequencedClient([httpx.Response(400, json=body)])
+    with pytest.raises(httpx.HTTPStatusError) as exc_info:
+        await request_with_retry(
+            provider="openrouter_embeddings",
+            method="POST",
+            url="https://openrouter.ai/api/v1/embeddings",
+            retry_policy=ProviderRetryPolicy(max_retries=1, delays=(1,)),
+            client=client,
+        )
+    assert client.calls == 1
+    assert exc_info.value.response.status_code == 400
+    message = str(exc_info.value)
+    assert "400 Bad Request" in message
+    assert "Request path cannot be relayed" in message
+
+
+@pytest.mark.asyncio
 async def test_fetch_source_content_uses_normal_request(monkeypatch) -> None:
     requests: list[tuple[str, str, dict[str, object]]] = []
 

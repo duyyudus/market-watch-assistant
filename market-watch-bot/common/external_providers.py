@@ -72,6 +72,48 @@ async def _record(value: RateLimitCooldown, recorder: CooldownRecorder | None) -
         await result
 
 
+RESPONSE_BODY_SNIPPET_CHARS = 500
+
+
+class ProviderHTTPStatusError(httpx.HTTPStatusError):
+    """HTTPStatusError whose message also carries the provider's response body.
+
+    httpx's default message only names the status and URL; the body is where
+    providers say *why* (e.g. OpenRouter's "Request path cannot be relayed").
+    Subclassing keeps every `except httpx.HTTPStatusError` / `.response` caller
+    working while `str(exc)` — which is what gets logged and stored as
+    `error_message` — becomes diagnosable.
+    """
+
+
+def _response_body_snippet(response: Any) -> str:
+    try:
+        text = response.text
+    except Exception:  # noqa: BLE001 - streamed/unread or mock responses
+        return ""
+    if not isinstance(text, str):
+        return ""
+    text = " ".join(text.split())
+    if len(text) > RESPONSE_BODY_SNIPPET_CHARS:
+        text = text[:RESPONSE_BODY_SNIPPET_CHARS] + "…"
+    return text
+
+
+def with_response_body(exc: httpx.HTTPStatusError) -> httpx.HTTPStatusError:
+    if isinstance(exc, ProviderHTTPStatusError):
+        return exc
+    body = _response_body_snippet(exc.response)
+    if not body:
+        return exc
+    try:
+        request = exc.request
+    except RuntimeError:
+        return exc
+    return ProviderHTTPStatusError(
+        f"{exc} | response: {body}", request=request, response=exc.response
+    )
+
+
 async def request_with_retry(
     *,
     provider: str,
@@ -109,7 +151,10 @@ async def request_with_retry(
                     await _sleep(delay, sleeper)
                     continue
             if status_code != 304 and hasattr(response, "raise_for_status"):
-                response.raise_for_status()
+                try:
+                    response.raise_for_status()
+                except httpx.HTTPStatusError as status_exc:
+                    raise with_response_body(status_exc) from status_exc
             return response
         except Exception as exc:  # noqa: BLE001 - provider boundary normalizes failures
             last_exc = exc
