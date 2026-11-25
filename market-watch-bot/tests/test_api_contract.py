@@ -1043,10 +1043,22 @@ async def test_event_filter_options_list_distinct_non_empty_regions(
     assert response.json() == {"regions": ["asia", "global", "us"]}
 
 
+def _pin_spotlight_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fixture events end on 2026-05-30; pin "now" so the 720h window includes them
+    # while the 48h default window does not, independent of the wall clock.
+    monkeypatch.setattr(
+        watchlist_service,
+        "utcnow",
+        lambda: datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
+    )
+
+
 @pytest.mark.asyncio
 async def test_watchlist_spotlight_returns_recent_events_per_watchlist_asset(
     client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _pin_spotlight_clock(monkeypatch)
     response = await client.get("/watchlist/spotlight?per_asset_limit=2&since_hours=720")
     assert response.status_code == 200
     payload = response.json()
@@ -1063,7 +1075,9 @@ async def test_watchlist_spotlight_returns_recent_events_per_watchlist_asset(
 @pytest.mark.asyncio
 async def test_watchlist_spotlight_defaults_to_recent_report_window(
     client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _pin_spotlight_clock(monkeypatch)
     response = await client.get("/watchlist/spotlight?per_asset_limit=2")
     assert response.status_code == 200
     assert response.json() == {"items": [], "total": 0}

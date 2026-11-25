@@ -71,7 +71,7 @@ def test_cli_init_creates_templates(tmp_path) -> None:
     assert (tmp_path / ".env.example").exists()
     assert (tmp_path / "settings.yml").exists()
     assert "COINGECKO_API_KEY=" in (tmp_path / ".env.example").read_text(encoding="utf-8")
-    assert "VNSTOCK_BASE_URL=http://192.168.100.39:8020" in (
+    assert "VNSTOCK_BASE_URL=http://localhost:8020" in (
         tmp_path / ".env.example"
     ).read_text(encoding="utf-8")
     assert "vnstock_base_url" not in (tmp_path / "settings.yml").read_text(encoding="utf-8")

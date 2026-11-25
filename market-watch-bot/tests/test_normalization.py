@@ -195,7 +195,13 @@ async def test_normalize_selects_newest_unmatched_raw_items_first() -> None:
     assert "raw_news_items.id desc" in first_stmt
 
 
-async def test_normalize_stats_count_skipped_rows_and_inserted_statuses() -> None:
+async def test_normalize_stats_count_skipped_rows_and_inserted_statuses(monkeypatch) -> None:
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 6, 29, 4, 0, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(ingestion_services, "datetime", FixedDatetime)
     source = NewsSource(
         id="src_rss",
         name="Market RSS",
