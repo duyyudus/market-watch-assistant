@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -59,11 +59,13 @@ from bot_worker.services.watchlists import (
     news_item_entities,
     news_item_primary_subjects,
     news_item_tickers,
+    news_item_untagged_names,
     tier_for_entities,
     watchlist_entries,
 )
 from bot_worker.watchlist import WatchlistEntry, match_watchlist, symbols_for_entities
 from common.llm import LLMConfig
+from common.regions import summarize_story_regions
 
 
 @dataclass(frozen=True)
@@ -297,6 +299,23 @@ def _is_gray_zone_cluster_candidate(
         item_region=item_region,
         item_asset_classes=item_asset_classes,
     )
+async def refresh_story_regions(session: AsyncSession, cluster_ids: Iterable[str]) -> None:
+    """Recompute story regions from each cluster's current articles."""
+    ids = sorted(set(cluster_ids))
+    if not ids:
+        return
+    await session.flush()
+    regions: dict[str, list[str | None]] = {}
+    for cluster_id, region in await session.execute(
+        select(EventClusterItem.event_cluster_id, NormalizedNewsItem.story_region)
+        .join(NormalizedNewsItem, NormalizedNewsItem.id == EventClusterItem.news_item_id)
+        .where(EventClusterItem.event_cluster_id.in_(ids))
+    ):
+        regions.setdefault(cluster_id, []).append(region)
+    for cluster in await session.scalars(select(EventCluster).where(EventCluster.id.in_(ids))):
+        cluster.story_regions = summarize_story_regions(regions.get(cluster.id, []))
+
+
 async def _attach_news_item_to_cluster(
     session: AsyncSession,
     *,
@@ -359,14 +378,15 @@ async def _candidate_from_item(
     stored_primary_entities, stored_primary_tickers = await news_item_primary_subjects(
         session, item.id
     )
+    untagged, untagged_primary = await news_item_untagged_names(session, item.id)
     entities = stored_entities or [match.name for match in matches]
     # Tickers come from two safe sources: tickers the LLM attached to entities, and
     # watchlist symbols resolved from the LLM-recognized entity names (e.g.
-    # "Vingroup" -> VIC). Only genuine LLM entities feed the watchlist mapping;
-    # the title-substring fallback names are excluded so we never attach a symbol
-    # from a naive word match.
+    # "Vingroup" -> VIC) that have no ticker yet. Only genuine LLM entities feed the
+    # watchlist mapping; the title-substring fallback names are excluded so we never
+    # attach a symbol from a naive word match.
     tickers = sorted(
-        set(stored_tickers) | set(symbols_for_entities(stored_entities, watch_entries))
+        set(stored_tickers) | set(symbols_for_entities(untagged, watch_entries))
     )
     # Primary-subject subsets drive affected_*. When the LLM extracted entities, only
     # its primary picks count (a "SpaceX tops Apple/Amazon" story has no primary AAPL).
@@ -375,7 +395,7 @@ async def _candidate_from_item(
         primary_entities = stored_primary_entities
         primary_tickers = sorted(
             set(stored_primary_tickers)
-            | set(symbols_for_entities(stored_primary_entities, watch_entries))
+            | set(symbols_for_entities(untagged_primary, watch_entries))
         )
     else:
         primary_entities = entities
@@ -1093,9 +1113,10 @@ async def recompute_affected_from_primary_entities(
         primary_tickers: set[str] = set()
         for news_item_id in member_ids:
             names, tickers = await news_item_primary_subjects(session, news_item_id)
+            _, untagged = await news_item_untagged_names(session, news_item_id)
             primary_entities.update(names)
             primary_tickers.update(tickers)
-            primary_tickers.update(symbols_for_entities(names, watch_entries))
+            primary_tickers.update(symbols_for_entities(untagged, watch_entries))
         new_entities = sorted(primary_entities)
         new_tickers = sorted(primary_tickers)
         if new_entities == cluster.affected_entities and new_tickers == cluster.affected_tickers:
@@ -1280,6 +1301,8 @@ async def recluster_recent_event_clusters(
         if cluster.id not in claimed_cluster_ids:
             _mark_cluster_stale(cluster)
 
+    await refresh_story_regions(session, [cluster.id for cluster in touched_clusters])
+
     # Recluster just rewrote membership and headlines, so the bulk delete above left the
     # surviving clusters with no embedding. Regenerate them now (when an embedding
     # provider is configured) instead of leaving a gap until the next pipeline embed pass:
@@ -1334,6 +1357,7 @@ async def build_event_clusters(
     attached_existing = 0
     llm_cluster_decisions = 0
     llm_cluster_attaches = 0
+    touched_cluster_ids: set[str] = set()
     for item in items:
         candidate = await _candidate_from_item(session, item, watch_entries)
         entities = candidate.entities
@@ -1375,6 +1399,7 @@ async def build_event_clusters(
                     embedding_config=embedding_config,
                 )
                 attached_existing += 1
+                touched_cluster_ids.add(cluster.id)
                 attached = True
                 break
             if attached:
@@ -1423,6 +1448,7 @@ async def build_event_clusters(
                     embedding_config=embedding_config,
                 )
                 attached_existing += 1
+                touched_cluster_ids.add(cluster.id)
                 llm_cluster_attaches += 1
                 attached = True
                 break
@@ -1488,6 +1514,8 @@ async def build_event_clusters(
                     decision_metadata=draft.item_decision_metadata.get(news_id),
                 )
             )
+        touched_cluster_ids.add(cluster.id)
+    await refresh_story_regions(session, touched_cluster_ids)
     return ClusterBuildStats(
         created_clusters=len(drafts),
         attached_existing=attached_existing,
@@ -1529,6 +1557,7 @@ def _apply_cluster_item_summary(
     cluster.canonical_headline = latest.title
     cluster.last_updated_at = utcnow()
     cluster.regions = sorted({item.region for item in items})
+    cluster.story_regions = summarize_story_regions(item.story_region for item in items)
     cluster.asset_classes = sorted(
         {asset_class for item in items for asset_class in item.asset_classes}
     )

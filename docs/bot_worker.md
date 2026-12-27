@@ -133,3 +133,10 @@ general coverage is redundant, only Watched Topics remains. This editing pass is
 cached/audited as `digest_edit` / `digest-overlap-v1`, keyed by both texts and the
 window. An editing failure retains the original general digest and omits the
 incomplete watched section, consistent with topic-analysis failure handling.
+
+---
+
+## Story Regions and Tickers
+- **Source region vs story region**: `regions` on an event comes from its news sources and gates clustering. `story_regions` says where the story happens, taken from each article's LLM classification and mapped to `us`, `vietnam`, `china`, `asia`, `crypto`, or `global` ([regions.py](../market-watch-bot/common/regions.py)). Filters, API responses, digests, and alert region rules use `story_regions`, and fall back to `regions` for unclassified events.
+- **Tickers**: an exact watchlist name overrides the LLM's ticker. A partial match only fills a missing one, and never for commodities or crypto, so "FPT Retail" keeps `FRT` and "Barrick Gold" is not `GOLD` ([watchlist.py](../market-watch-bot/bot_worker/watchlist.py)).
+- **Fixing stored events**: `market-watch event retag` re-derives both from cached classifications, without LLM calls or score changes. It is a dry run unless given `--apply --confirm`; `--since 30d` limits its scope. Run `market-watch migrate` first.

@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, func, not_, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ColumnElement
 
@@ -28,11 +29,16 @@ from common.db.models import (
     AlertDecisionRecord as AlertDecision,
 )
 from common.llm import LLMConfig, llm_provider, normalize_text, prompt_hash
+from common.regions import event_regions
 
 RELATED_NEWS_SUMMARY_PROMPT_VERSION = "event-related-news-summary-v2"
 NO_FULL_TEXT_MESSAGE = (
     "At least one related news item needs full article text before a summary can be generated."
 )
+
+
+# What filters and responses use: the stories' own regions once classified, else the sources'.
+EVENT_REGIONS = func.coalesce(EventCluster.story_regions, EventCluster.regions, type_=JSONB)
 
 
 def segment_filter(segment: str) -> ColumnElement[bool] | None:
@@ -44,18 +50,20 @@ def segment_filter(segment: str) -> ColumnElement[bool] | None:
     own clusters instead of being crowded out of a recency window shared across all
     segments.
     """
+    # Asset classes come from the source, so they only count without a story region.
+    unclassified = EventCluster.story_regions.is_(None)
     crypto = or_(
-        EventCluster.asset_classes.contains(["crypto"]),
-        EventCluster.regions.contains(["crypto"]),
+        EVENT_REGIONS.contains(["crypto"]),
+        and_(unclassified, EventCluster.asset_classes.contains(["crypto"])),
     )
     vietnam = or_(
-        EventCluster.regions.contains(["vietnam"]),
-        EventCluster.regions.contains(["vn"]),
-        EventCluster.asset_classes.contains(["vietnam_equity"]),
+        EVENT_REGIONS.contains(["vietnam"]),
+        EVENT_REGIONS.contains(["vn"]),
+        and_(unclassified, EventCluster.asset_classes.contains(["vietnam_equity"])),
     )
     us = or_(
-        EventCluster.regions.contains(["us"]),
-        EventCluster.regions.contains(["usa"]),
+        EVENT_REGIONS.contains(["us"]),
+        EVENT_REGIONS.contains(["usa"]),
     )
     if segment == "crypto":
         return crypto
@@ -118,7 +126,7 @@ async def list_events(
     if q:
         stmt = stmt.where(EventCluster.canonical_headline.ilike(f"%{q}%"))
     if region:
-        stmt = stmt.where(json_list_contains(session, EventCluster.regions, region))
+        stmt = stmt.where(json_list_contains(session, EVENT_REGIONS, region))
     if segment:
         segment_predicate = segment_filter(segment)
         if segment_predicate is not None:
@@ -147,7 +155,7 @@ async def list_events(
 
 
 async def list_event_filter_options(session: AsyncSession) -> dict[str, list[str]]:
-    stored_regions = (await session.scalars(select(EventCluster.regions))).all()
+    stored_regions = (await session.scalars(select(EVENT_REGIONS))).all()
     regions = sorted(
         {
             region
@@ -214,6 +222,7 @@ def event_read_payload(
     report_end_at: datetime | None,
 ) -> dict[str, object]:
     payload = EventRead.model_validate(event).model_dump()
+    payload["regions"] = event_regions(event)
     payload["report_start_at"] = report_start_at
     payload["report_end_at"] = report_end_at
     return payload

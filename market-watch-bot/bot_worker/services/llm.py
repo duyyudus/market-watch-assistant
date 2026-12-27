@@ -21,7 +21,7 @@ from bot_worker.db.models import (
 from bot_worker.scoring import ScoreInput, score_event
 from bot_worker.services.market import market_move_score_for_cluster
 from bot_worker.services.watchlists import tier_for_entities, watchlist_entries
-from bot_worker.watchlist import WatchlistEntry, symbols_for_entities
+from bot_worker.watchlist import WatchlistEntry, resolve_entity_ticker
 from common.llm import (
     CLASSIFY_PROMPT_VERSION,
     CLUSTER_DECISION_PROMPT_VERSION,
@@ -46,6 +46,7 @@ from common.llm import (
     llm_provider,
     prompt_hash,
 )
+from common.regions import story_region
 
 NEWS_ENTITY_TEXT_MAX_LENGTH = 255
 NEWS_ENTITY_CODE_MAX_LENGTH = 32
@@ -420,11 +421,8 @@ def _classification_entities(
         name = _entity_mention_name(value)
         if not name:
             continue
-        # Ticker precedence: the watchlist mapping is authoritative for names it
-        # knows (guards against an LLM hallucinating a different code); otherwise
-        # trust the LLM-attached ticker after regex validation.
-        watch_ticker = next(iter(symbols_for_entities([name], watch_entries)), None)
-        ticker = watch_ticker or _entity_mention_ticker(value)
+        llm_ticker = _entity_mention_ticker(value)
+        ticker = resolve_entity_ticker(name, llm_ticker, watch_entries)
         key = (name.casefold(), ticker)
         if key in seen:
             continue
@@ -436,7 +434,7 @@ def _classification_entities(
                 raw_text=name,
                 normalized_name=name,
                 ticker=ticker,
-                exchange=None if watch_ticker else _entity_mention_exchange(value),
+                exchange=_entity_mention_exchange(value) if ticker == llm_ticker else None,
                 confidence=confidence,
                 is_primary=_entity_mention_is_primary(value),
             )
@@ -581,10 +579,13 @@ async def extract_entities_with_llm(
         *(classify_with_limit(item_id, run, prompt) for item_id, run, prompt in work_items)
     )
 
+    items_by_id = {item.id: item for item in items}
     extracted = 0
     for item_id, run in completed_runs:
         if not run.result:
             continue
+        item = items_by_id[item_id]
+        item.story_region = story_region(run.result, source_region=item.region)
         entities = _classification_entities(
             item_id=item_id, result=run.result, watch_entries=watch_entries
         )
@@ -608,6 +609,8 @@ async def extract_entities_with_llm(
         run.result = result.model_dump()
         run.usage = usage
         run.updated_at = utcnow()
+        item = items_by_id[item_id]
+        item.story_region = story_region(run.result, source_region=item.region)
         entities = _classification_entities(
             item_id=item_id, result=run.result, watch_entries=watch_entries
         )

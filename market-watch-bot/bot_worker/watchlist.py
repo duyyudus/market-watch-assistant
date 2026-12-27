@@ -44,6 +44,38 @@ def match_watchlist(text: str, entries: list[WatchlistEntry]) -> list[WatchlistE
     return matches
 
 
+# Company names often contain these ("Barrick Gold", "Bitcoin Core") without being them.
+EXACT_NAME_ENTITY_TYPES = {"commodity", "crypto", "currency"}
+
+
+def exact_symbol_for_entity(name: str, entries: list[WatchlistEntry]) -> str | None:
+    """Symbol of the watchlist entry whose name, alias or symbol is exactly ``name``."""
+    wanted = name.casefold().strip()
+    for entry in entries:
+        if not entry.enabled or not entry.symbol:
+            continue
+        terms = [entry.name, entry.symbol, *entry.aliases]
+        if wanted in {term.casefold().strip() for term in terms}:
+            return entry.symbol
+    return None
+
+
+def resolve_entity_ticker(
+    name: str, llm_ticker: str | None, entries: list[WatchlistEntry]
+) -> str | None:
+    """Pick an entity's ticker.
+
+    An exact watchlist name beats the LLM's ticker, which may be hallucinated. A partial
+    match only fills a missing ticker: "FPT Retail" (FRT) contains "FPT" but is another
+    company.
+    """
+    return (
+        exact_symbol_for_entity(name, entries)
+        or llm_ticker
+        or next(iter(symbols_for_entities([name], entries)), None)
+    )
+
+
 def symbols_for_entities(entities: list[str], entries: list[WatchlistEntry]) -> list[str]:
     """Map recognized entity names to watchlist ticker symbols.
 
@@ -53,12 +85,18 @@ def symbols_for_entities(entities: list[str], entries: list[WatchlistEntry]) -> 
     of ordinary words. Entity names extracted by the LLM are distinctive enough
     that whole-token name/alias matching is safe, so this lets a cluster acquire a
     ticker (e.g. "Vingroup" -> VIC) even when the LLM did not populate one.
+    Pass only entities without a ticker of their own. Commodities, crypto and currencies
+    must match the full name.
     """
     symbols: list[str] = []
     for entry in entries:
         if not entry.enabled or not entry.symbol:
             continue
         terms = [entry.name, *entry.aliases]
+        if entry.entity_type in EXACT_NAME_ENTITY_TYPES:
+            if any(exact_symbol_for_entity(entity, [entry]) for entity in entities if entity):
+                symbols.append(entry.symbol)
+            continue
         if any(
             _term_matches(term, entity.casefold())
             for entity in entities

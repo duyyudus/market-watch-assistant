@@ -10,12 +10,15 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from common.db.models import EventCluster, NormalizedNewsItem
 from common.normalize import content_hash, normalize_text
+from common.regions import event_regions
 
 if TYPE_CHECKING:
     from common.config import Settings
 
 
 PROMPT_VERSION = "event-v2"
+# Wording-only edits keep the version: a bump makes cached results unusable, so items would
+# be classified (and paid for) again. prompt_hash still tells the wordings apart.
 CLASSIFY_PROMPT_VERSION = "classify-v2"
 SCORE_PROMPT_VERSION = "score-v1"
 SUMMARY_PROMPT_VERSION = "summarize-v1"
@@ -633,9 +636,11 @@ def build_news_classification_prompt(
             "true only for the company that is the PRIMARY SUBJECT of the news "
             "(making an announcement, reporting earnings, being acquired), false "
             "for investors, partners, peers, or context mentions.",
-            "- tickers: optional flat list of the primary-subject ticker symbols, "
-            "for backward compatibility. May be left empty when entity tickers are "
-            "populated.",
+            "- tickers: symbols of the PRIMARY SUBJECT only. Use this mainly for "
+            "assets that are not companies, such as commodities, crypto and indexes "
+            "(e.g. GOLD, BTC, SPX). Omit assets the item only mentions for comparison "
+            "or lists in a price roundup: a daily gold price report that also quotes "
+            "oil and bitcoin is ['GOLD']. Leave empty if there is no such asset.",
             "",
             CLASSIFY_CONFIDENCE_SCALE_GUIDANCE,
             "",
@@ -730,7 +735,7 @@ def build_digest_summary_prompt(
     event_lines = [
         "- {score} | {region} | {asset} | {sources} src | {headline}".format(
             score=event.final_score,
-            region=(event.regions or ["global"])[0],
+            region=(event_regions(event) or ["global"])[0],
             asset=(event.asset_classes or ["market"])[0],
             sources=event.source_count,
             headline=normalize_text(event.canonical_headline),

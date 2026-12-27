@@ -12,6 +12,7 @@ from bot_worker.db.models import (
     EventClusterItem,
     NormalizedNewsItem,
 )
+from common.regions import event_regions
 from common.watched_topics import get_watched_topics
 
 if TYPE_CHECKING:
@@ -183,7 +184,7 @@ async def digest_display_headline(
 
 
 def _digest_group(event: EventCluster) -> str:
-    region = (event.regions or ["global"])[0].upper()
+    region = (event_regions(event) or ["global"])[0].upper()
     asset_class = (event.asset_classes or ["market"])[0]
     return f"{region} / {asset_class}"
 

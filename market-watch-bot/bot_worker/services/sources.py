@@ -42,6 +42,7 @@ from bot_worker.scoring import (
 from bot_worker.services.common import _json_safe, _published_to_string, _result_rowcount
 from bot_worker.services.external_providers import PROVIDER_RETRY_POLICIES, request_with_retry
 from bot_worker.services.watchlists import tier_for_entities, watchlist_entries
+from common.regions import summarize_story_regions
 from common.source_parsing import google_rss_description
 from common.source_policies import (
     article_fetch_headers,
@@ -250,6 +251,7 @@ async def _refresh_event_cluster_after_source_purge(session: AsyncSession, clust
     cluster.canonical_headline = latest.title
     cluster.last_updated_at = max(item.fetched_at for item in items)
     cluster.regions = sorted({item.region for item in items})
+    cluster.story_regions = summarize_story_regions(item.story_region for item in items)
     cluster.asset_classes = sorted(
         {asset_class for item in items for asset_class in item.asset_classes}
     )

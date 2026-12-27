@@ -23,6 +23,7 @@ from bot_worker.services.digests import (
     event_report_time_range,
     format_report_time_span,
 )
+from common.regions import event_regions
 
 DeliveryCounts = dict[str, int]
 TelegramSender = Callable[["AlertDeliveryConfig", str, str], Awaitable[dict[str, Any]]]
@@ -125,7 +126,7 @@ def format_webhook_payload(alert: AlertDecisionRecord, event: EventCluster) -> d
             "id": event.id,
             "headline": event.canonical_headline,
             "status": event.status,
-            "regions": event.regions or [],
+            "regions": event_regions(event),
             "asset_classes": event.asset_classes or [],
             "affected_entities": event.affected_entities or [],
             "affected_tickers": event.affected_tickers or [],
@@ -517,7 +518,7 @@ def _suppression_reason(
         weekend_only = bool(config.get("weekend_only", False))
         if weekend_only and current.weekday() < 5:
             return None
-        if regions and regions.intersection(set(event.regions or [])):
+        if regions and regions.intersection(set(event_regions(event))):
             return f"region_filter: {', '.join(sorted(regions))}"
         if categories and categories.intersection(set(event.asset_classes or [])):
             return f"region_filter: {', '.join(sorted(categories))}"

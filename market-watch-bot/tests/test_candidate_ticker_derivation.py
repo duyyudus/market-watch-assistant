@@ -36,6 +36,7 @@ class _Entity:
     def __init__(self, normalized_name: str, ticker: str | None = None) -> None:
         self.normalized_name = normalized_name
         self.ticker = ticker
+        self.is_primary = False
 
 
 def _news_item() -> NormalizedNewsItem:

@@ -15,6 +15,7 @@ from bot_worker.db.models import (
     EventCluster,
     EventScoreHistory,
 )
+from bot_worker.db.session import make_session_factory
 from bot_worker.embeddings import EmbeddingConfig
 from bot_worker.services import (
     backfill_primary_entity_flags,
@@ -31,7 +32,9 @@ from bot_worker.services.events import (
     merge_event_clusters,
     split_event_cluster,
 )
+from bot_worker.services.retagging import retag_events
 from common.llm import LLMConfig
+from common.regions import event_regions
 
 
 @event_app.command("list")
@@ -76,7 +79,7 @@ def event_show(identifier: str) -> None:
                 "headline": event.canonical_headline,
                 "summary": event.summary,
                 "status": event.status,
-                "regions": event.regions,
+                "regions": event_regions(event),
                 "asset_classes": event.asset_classes,
                 "affected_entities": event.affected_entities,
                 "affected_tickers": event.affected_tickers,
@@ -363,3 +366,34 @@ def event_backfill_affected(
         _echo_json({"news_items_rebuilt": rebuilt, **result})
 
     _run(_with_session(action))
+
+
+@event_app.command("retag")
+def event_retag(
+    since: Annotated[
+        str | None, typer.Option("--since", help="Only events updated since, e.g. 30d")
+    ] = None,
+    apply: Annotated[bool, typer.Option("--apply")] = False,
+    confirm: Annotated[bool, typer.Option("--confirm")] = False,
+) -> None:
+    """Fix the regions and tickers of stored events from cached LLM classifications.
+
+    Makes no LLM calls and leaves scores unchanged. Dry-run by default; pass --apply
+    --confirm to mutate. Applies in small batches, so an interrupted run can be repeated.
+    """
+    if apply and not confirm:
+        typer.echo("Use --confirm with --apply to mutate stored data.")
+        raise typer.Exit(1)
+
+    def _progress(phase: str, done: int, total: int) -> None:
+        typer.echo(f"\r  {phase} {done}/{total}…", nl=done == total, err=True)
+
+    stats = _run(
+        retag_events(
+            make_session_factory(_settings()),
+            since=_since_cutoff(since) if since else None,
+            dry_run=not apply,
+            progress=_progress,
+        )
+    )
+    _echo_json(stats.summary(dry_run=not apply))

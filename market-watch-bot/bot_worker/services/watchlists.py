@@ -58,6 +58,25 @@ async def news_item_primary_subjects(
     return names, tickers
 
 
+async def news_item_untagged_names(
+    session: AsyncSession, news_item_id: str
+) -> tuple[list[str], list[str]]:
+    """Return (all, primary-subject) entity names that have no ticker of their own."""
+    rows = list(
+        (
+            await session.scalars(
+                select(NewsEntity).where(
+                    NewsEntity.news_item_id == news_item_id, NewsEntity.ticker.is_(None)
+                )
+            )
+        ).all()
+    )
+    return (
+        [row.normalized_name for row in rows],
+        [row.normalized_name for row in rows if row.is_primary],
+    )
+
+
 async def watchlist_entries(session: AsyncSession) -> list[WatchlistEntry]:
     if not hasattr(session, "scalars"):
         return []

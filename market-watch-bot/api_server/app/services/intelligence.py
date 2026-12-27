@@ -43,6 +43,7 @@ from common.db.models import (
 from common.discussion import max_window_days, retrieve_stories
 from common.embeddings import EmbeddingConfig
 from common.llm import normalize_text
+from common.regions import event_regions
 
 HIDDEN_EVENT_STATUSES = ("merged", "false_signal")
 ARTICLES_PER_RESULT = 2
@@ -59,7 +60,7 @@ def _event_brief(event: EventCluster, last_activity_at: datetime | None = None) 
         score=event.final_score,
         market_impact_score=event.market_impact_score,
         confirmation_score=event.confirmation_score,
-        regions=event.regions,
+        regions=event_regions(event),
         asset_classes=event.asset_classes,
         tickers=event.affected_tickers,
         entities=event.affected_entities,
@@ -254,7 +255,7 @@ async def get_article(
     return ArticleDetail(
         **_article_fields(item),
         language=item.language,
-        region=item.region,
+        region=item.story_region or item.region,
         is_paywalled=item.is_paywalled,
         full_text_available=item.full_text_available,
         event_ids=list(event_ids),

@@ -28,6 +28,18 @@ async def _fake_primary_from_patched(session, news_item_id: str) -> tuple[list[s
     )
 
 
+@pytest.fixture(autouse=True)
+def _stub_queries_fake_sessions_cannot_answer(monkeypatch) -> None:
+    async def untagged_names(_session, _news_item_id: str) -> tuple[list[str], list[str]]:
+        return [], []
+
+    async def refresh_story_regions(_session, _cluster_ids) -> None:
+        return None
+
+    monkeypatch.setattr(event_services, "news_item_untagged_names", untagged_names)
+    monkeypatch.setattr(event_services, "refresh_story_regions", refresh_story_regions)
+
+
 async def _empty_primary_subjects(_session, _news_item_id: str) -> tuple[list[str], list[str]]:
     return [], []
 

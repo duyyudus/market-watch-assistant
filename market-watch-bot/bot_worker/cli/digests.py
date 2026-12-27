@@ -15,6 +15,7 @@ from bot_worker.services import (
     event_report_time_range,
     format_report_time_range,
 )
+from common.regions import event_regions
 
 
 @digest_app.command("preview")
@@ -25,7 +26,7 @@ def digest_preview_command(limit: Annotated[int, typer.Option("--limit")] = 20) 
         if not rows:
             typer.echo("No digest events")
         for event in rows:
-            section = event.regions[0] if event.regions else "global"
+            section = (event_regions(event) or ["global"])[0]
             report_time = format_report_time_range(await event_report_time_range(session, event.id))
             time_part = f" | {report_time}" if report_time else ""
             typer.echo(f"[{section}] {event.final_score}{time_part} {event.canonical_headline}")
@@ -51,7 +52,7 @@ def digest_build(
         if not rows:
             typer.echo("No digest events")
         for event in rows:
-            section = event.regions[0] if event.regions else "global"
+            section = (event_regions(event) or ["global"])[0]
             headline = await digest_display_headline(session, event, since=since, until=until)
             report_time = format_report_time_range(await event_report_time_range(session, event.id))
             time_part = f" | {report_time}" if report_time else ""

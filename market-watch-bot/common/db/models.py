@@ -158,6 +158,8 @@ class NormalizedNewsItem(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     language: Mapped[str] = mapped_column(String(16), nullable=False, default="unknown")
     region: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Where the story happens, per the LLM; region is the source's. See common/regions.py.
+    story_region: Mapped[str | None] = mapped_column(String(32))
     asset_classes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     is_paywalled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     full_text_available: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -209,6 +211,7 @@ class EventCluster(Base):
     last_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="reported")
     regions: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    story_regions: Mapped[list[str] | None] = mapped_column(JSONB(none_as_null=True))
     asset_classes: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     affected_entities: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     affected_tickers: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
