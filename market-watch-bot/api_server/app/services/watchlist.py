@@ -99,11 +99,13 @@ async def list_watchlist_spotlight(
     *,
     per_asset_limit: int,
     since_hours: int,
+    all_tiers: bool = False,
 ) -> list[dict[str, object]]:
     entries = [
         entry
         for entry in await list_watchlist(session)
-        if entry.enabled and _spotlight_term(entry.tier).upper() in SPOTLIGHT_TIERS
+        if entry.enabled
+        and (all_tiers or _spotlight_term(entry.tier).upper() in SPOTLIGHT_TIERS)
     ]
     if not entries:
         return []

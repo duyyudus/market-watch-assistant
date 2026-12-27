@@ -35,7 +35,7 @@ NO_FULL_TEXT_MESSAGE = (
 )
 
 
-def _segment_filter(segment: str) -> ColumnElement[bool] | None:
+def segment_filter(segment: str) -> ColumnElement[bool] | None:
     """Translate a dashboard market segment into a JSONB membership predicate.
 
     Crypto, Vietnam, and US are positive matches on the canonical region/asset-class
@@ -68,16 +68,18 @@ def _segment_filter(segment: str) -> ColumnElement[bool] | None:
     return None
 
 
-def _region_filter(session: AsyncSession, region: str) -> ColumnElement[bool]:
+def json_list_contains(
+    session: AsyncSession, column: ColumnElement[list[str]], value: str
+) -> ColumnElement[bool]:
     if session.get_bind().dialect.name == "sqlite":
-        region_values = func.json_each(EventCluster.regions).table_valued("value")
+        values = func.json_each(column).table_valued("value")
         return (
             select(1)
-            .select_from(region_values)
-            .where(region_values.c.value == region)
+            .select_from(values)
+            .where(values.c.value == value)
             .exists()
         )
-    return EventCluster.regions.contains([region])
+    return column.contains([value])
 
 
 async def list_events(
@@ -116,9 +118,9 @@ async def list_events(
     if q:
         stmt = stmt.where(EventCluster.canonical_headline.ilike(f"%{q}%"))
     if region:
-        stmt = stmt.where(_region_filter(session, region))
+        stmt = stmt.where(json_list_contains(session, EventCluster.regions, region))
     if segment:
-        segment_predicate = _segment_filter(segment)
+        segment_predicate = segment_filter(segment)
         if segment_predicate is not None:
             stmt = stmt.where(segment_predicate)
     if report_end_after is not None:

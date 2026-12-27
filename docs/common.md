@@ -25,7 +25,7 @@ Session initialization and session factory setups are handled via async SQLAlche
 The configuration loader ([config.py](../market-watch-bot/common/config.py)) dynamically builds configuration sets:
 
 1. **`settings.yml`**: Contains non-secret presets — clustering/scoring thresholds, model details (embeddings `openai/text-embedding-3-large` at 1536 dims; LLM `google/gemini-3.1-flash-lite`), retry/cooldown policies, market-data providers, and investigation domain lists.
-2. **`.env` (Environment variables)**: Supplies secrets referenced by `*_env` keys — `DATABASE_URL`, `OPENROUTER_API_KEY`, `BRAVE_SEARCH_API_KEY`, Telegram credentials, and `API_AUTH_TOKEN`.
+2. **`.env` (Environment variables)**: Supplies secrets referenced by `*_env` keys — `DATABASE_URL`, `OPENROUTER_API_KEY`, `BRAVE_SEARCH_API_KEY`, Telegram credentials, `API_AUTH_TOKEN`, and `MCP_AUTH_TOKEN`.
 
 ---
 

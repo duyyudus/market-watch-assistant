@@ -15,6 +15,7 @@ The API server includes a middleware configuration in [main.py](../market-watch-
 
 - **Read Operations (`GET`)**: Open and fast, allowing dashboard UI components to pull data without credentials.
 - **Mutating Operations (`POST`, `PATCH`, `PUT`, `DELETE`)**: Guarded by an HTTP middleware requiring a Bearer Authentication token matching the backend `API_AUTH_TOKEN` (configured in `.env`). A missing token yields `401 Unauthorized`, an invalid token `403 Forbidden`, and an unconfigured server-side `API_AUTH_TOKEN` `503 Service Unavailable`.
+- **MCP (`/mcp`)**: Exempt from the write check above. It checks `MCP_AUTH_TOKEN` instead, or accepts only same-machine requests when that is unset; see [section 5](#5-mcp-server-for-other-agents).
 - **CORS**: Configured from `api_cors_origins` plus a regex allowing `localhost`/LAN origins on port `5173` (the Vite dev/dashboard port), with credentials enabled.
 
 ---
@@ -73,3 +74,35 @@ All routers are mounted at the root (there is **no** global `/api` prefix); each
 | **Settings Router** | `/settings` | Read/update the alert policy (`/settings/alert-policy`) read configuration/scoring presets (`/settings/presets`), and GET/PUT shared watched topics (`/settings/watched-topics`, `{topics: string[]}`; up to 30 unique trimmed phrases of 1–300 characters) ([settings.py](../market-watch-bot/api_server/app/api/routers/settings.py)). |
 | **Sources Router** | `/sources` | Manage news sources, trigger fetches, and preview article text extraction ([sources.py](../market-watch-bot/api_server/app/api/routers/sources.py)). |
 | **Maintenance Router** | `/maintenance` | Pull metrics, view LLM tokens and costs, audit embeddings coverage, and review logs ([maintenance.py](../market-watch-bot/api_server/app/api/routers/maintenance.py)). |
+
+---
+
+## 5. MCP Server for Other Agents
+[mcp_server.py](../market-watch-bot/api_server/app/mcp_server.py) serves read-only tools over Streamable HTTP at `/mcp`, with queries in [intelligence.py](../market-watch-bot/api_server/app/services/intelligence.py).
+
+| Tool | Returns |
+| :--- | :--- |
+| `search_market_news` | Articles matching a topic by meaning, grouped by event (last 7 days by default). |
+| `list_events` | Events by score or recency, filtered by period, market segment, ticker, or minimum score (last 24 hours by default). |
+| `get_event` | One event with its articles, price moves, and investigation findings. |
+| `get_article` | Stored article text, in pages. |
+| `get_market_moves` | Recorded price moves, 1-day by default; the latest snapshot per asset, or the full history. |
+| `get_watchlist` | Enabled watchlist entries, optionally with recent matching events. |
+
+**Same machine**: no token is needed when `MCP_AUTH_TOKEN` is unset. With Claude Code:
+
+```bash
+claude mcp add --transport http market-watch http://localhost:8000/mcp
+```
+
+**Other machines, Docker, or behind a proxy**: set `MCP_AUTH_TOKEN` in the API server's environment and restart. Every request then needs it, including local ones. Use a different value from `API_AUTH_TOKEN`, which allows writes; `openssl rand -hex 32` generates one. Give the client the URL and an `Authorization: Bearer <MCP_AUTH_TOKEN>` header:
+
+```bash
+claude mcp add --transport http market-watch http://localhost:8030/mcp --header "Authorization: Bearer $MCP_AUTH_TOKEN"
+```
+
+Clients that only support OAuth sign-in cannot connect.
+
+**Cost**: each `search_market_news` call makes one paid embedding request. `mcp.search_requests_per_minute` in `settings.yml` caps them per API server process. The other tools only read the database.
+
+**Public access**: always set `MCP_AUTH_TOKEN` first. A proxy on the same machine can make remote requests look local; the server refuses those with forwarding headers, but not every proxy adds them. REST `GET` routes need no token, so a reverse proxy should expose only `/mcp`, over HTTPS.

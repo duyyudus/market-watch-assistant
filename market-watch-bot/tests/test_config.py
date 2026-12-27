@@ -25,6 +25,7 @@ def test_load_settings_merges_env_and_yaml(tmp_path: Path) -> None:
             [
                 "DATABASE_URL=postgresql+asyncpg://user:pass@db:5432/app",
                 "API_AUTH_TOKEN=api-secret",
+                "MCP_AUTH_TOKEN=mcp-secret",
                 "OPENROUTER_API_KEY=secret-key",
                 "BRAVE_SEARCH_API_KEY=brave-key",
                 "COINGECKO_API_KEY=coingecko-key",
@@ -50,6 +51,7 @@ alerts:
 
     assert settings.database_url == "postgresql+asyncpg://user:pass@db:5432/app"
     assert settings.api_auth_token == "api-secret"
+    assert settings.mcp_auth_token == "mcp-secret"
     assert settings.openrouter_api_key == "secret-key"
     assert settings.brave_search_api_key == "brave-key"
     assert settings.coingecko_api_key == "coingecko-key"

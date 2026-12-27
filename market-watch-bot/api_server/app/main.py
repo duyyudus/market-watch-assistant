@@ -6,8 +6,10 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
 
 from api_server.app.api.routers import router
+from api_server.app.mcp_server import MCP_PATH, MCPEndpoint, mcp_lifespan
 from common.config import Settings, load_settings
 from common.logging import setup_logging
 
@@ -21,7 +23,8 @@ async def _lifespan(api: FastAPI) -> AsyncIterator[None]:
     app_settings = getattr(api.state, "settings", None) or load_settings()
     api.state.settings = app_settings
     setup_logging(app_settings, component="api")
-    yield
+    async with mcp_lifespan(api, app_settings):
+        yield
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -46,7 +49,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.middleware("http")
     async def require_write_auth(request: Request, call_next):
-        if request.method not in MUTATING_METHODS:
+        # MCP sends reads as POST and checks its own read-only token.
+        is_mcp = request.url.path.rstrip("/") == MCP_PATH
+        if is_mcp or request.method not in MUTATING_METHODS:
             return await call_next(request)
         app_settings = getattr(request.app.state, "settings", None)
         if app_settings is None:
@@ -82,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await call_next(request)
 
     api.include_router(router)
+    api.router.routes.append(Route(MCP_PATH, endpoint=MCPEndpoint(api)))
     return api
 
 

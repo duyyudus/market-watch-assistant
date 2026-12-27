@@ -259,6 +259,12 @@ class DiscussionConfig(BaseModel):
     article_text_chars: int = Field(default=10_000, ge=500, le=50_000)
 
 
+class MCPConfig(BaseModel):
+    # Each search_market_news call makes one paid embedding request. The limit is shared
+    # by all MCP clients and enforced per API server process.
+    search_requests_per_minute: int = Field(default=30, ge=1)
+
+
 class RetentionConfig(BaseModel):
     fetch_logs_days: int = 14
     raw_news_items_days: int = 60
@@ -280,6 +286,7 @@ class LoggingConfig(BaseModel):
 class Settings(BaseModel):
     database_url: str = DEFAULT_DATABASE_URL
     api_auth_token: str | None = None
+    mcp_auth_token: str | None = None
     openrouter_api_key: str | None = None
     brave_search_api_key: str | None = None
     coingecko_api_key: str | None = None
@@ -302,6 +309,7 @@ class Settings(BaseModel):
         default_factory=ConfigurationPresetConfig
     )
     discussion: DiscussionConfig = Field(default_factory=DiscussionConfig)
+    mcp: MCPConfig = Field(default_factory=MCPConfig)
     retention: RetentionConfig = Field(default_factory=RetentionConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
@@ -334,6 +342,7 @@ def _read_env(path: Path) -> dict[str, str]:
             "TELEGRAM_BOT_TOKEN",
             "TELEGRAM_CHAT_ID",
             "API_AUTH_TOKEN",
+            "MCP_AUTH_TOKEN",
             "REDIS_URL",
             "API_CORS_ORIGINS",
             "API_CORS_ORIGIN_REGEX",
@@ -357,6 +366,7 @@ def load_settings(
         **yaml_data,
         "database_url": database_url,
         "api_auth_token": env_data.get("API_AUTH_TOKEN"),
+        "mcp_auth_token": env_data.get("MCP_AUTH_TOKEN"),
         "openrouter_api_key": env_data.get("OPENROUTER_API_KEY"),
         "brave_search_api_key": env_data.get("BRAVE_SEARCH_API_KEY"),
         "coingecko_api_key": env_data.get("COINGECKO_API_KEY"),

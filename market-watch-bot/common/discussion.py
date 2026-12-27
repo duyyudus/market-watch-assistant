@@ -388,7 +388,7 @@ async def _load_stories(
     return stories
 
 
-async def _retrieve_stories(
+async def retrieve_stories(
     session: AsyncSession,
     *,
     query: str,
@@ -862,7 +862,7 @@ async def _answer(
             "sources": [],
             "context_window": None,
         }
-    stories = await _retrieve_stories(
+    stories = await retrieve_stories(
         session,
         query=query,
         config=embedding_config,
