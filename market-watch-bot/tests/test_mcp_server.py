@@ -320,7 +320,14 @@ INITIALIZE = {
         ("127.0.0.1", "http://localhost:8000", {}, True),
         ("::1", "http://[::1]:8000", {}, True),
         ("127.0.0.1", "http://localhost:8000", {"Origin": "http://localhost:6274"}, True),
-        ("192.168.1.20", "http://localhost:8000", {}, False),
+        ("192.168.1.20", "http://192.168.1.10:8000", {}, True),
+        ("::ffff:10.0.0.7", "http://10.0.0.2:8000", {}, True),
+        ("192.168.1.20", "http://homeserver:8000", {}, True),
+        ("192.168.1.20", "http://homeserver.local:8000", {}, True),
+        ("203.0.113.9", "http://192.168.1.10:8000", {}, False),
+        ("192.168.1.20", "http://evil.example:8000", {}, False),
+        ("192.168.1.20", "http://192.168.1.10:8000", {"Origin": "https://evil.example"}, False),
+        ("127.0.0.1", "http://localhost:8000", {"Origin": "null"}, False),
         ("127.0.0.1", "http://localhost:8000", {"X-Forwarded-For": "203.0.113.9"}, False),
         ("127.0.0.1", "http://evil.example", {}, False),
         ("127.0.0.1", "http://localhost:8000", {"Origin": "https://evil.example"}, False),
@@ -344,7 +351,7 @@ async def test_without_token_only_direct_local_requests_are_served(
         assert response.status_code == 200
         assert response.json()["result"]["serverInfo"]["name"] == "market-watch"
     else:
-        assert response.status_code in {403, 421}
+        assert response.status_code == 403
 
 
 def test_rate_limiter_recovers_after_a_minute() -> None:

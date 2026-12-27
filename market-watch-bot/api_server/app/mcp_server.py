@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from mcp.server import MCPServer
@@ -39,8 +40,20 @@ from common.config import Settings
 from common.db.models import utcnow
 
 MCP_PATH = "/mcp"
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
-# A proxy on this machine makes remote callers look local, but these headers reveal it.
+LOCAL_NETWORKS = tuple(
+    ipaddress.ip_network(network)
+    for network in (
+        "127.0.0.0/8",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "169.254.0.0/16",
+        "::1/128",
+        "fc00::/7",
+        "fe80::/10",
+    )
+)
+# A proxy on the local network makes remote callers look local, but these headers reveal it.
 FORWARDING_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip")
 INSTRUCTIONS = """\
 Read-only access to a personal market watch system covering global, US, Vietnam and crypto \
@@ -240,36 +253,50 @@ def build_mcp_server(
     return server
 
 
-def _transport_security(settings: Settings) -> TransportSecuritySettings:
-    if settings.mcp_auth_token:
-        return TransportSecuritySettings(enable_dns_rebinding_protection=False)
-    # Without a token, stop websites open in a local browser from reaching the tools.
-    hosts = [name for host in LOCAL_HOSTS for name in (host, f"{host}:*")]
-    return TransportSecuritySettings(
-        allowed_hosts=hosts, allowed_origins=[f"http://{host}" for host in hosts]
-    )
+def _is_local_address(value: str) -> bool:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    address = getattr(address, "ipv4_mapped", None) or address
+    return any(address in network for network in LOCAL_NETWORKS)
+
+
+def _is_local_host(url: str) -> bool:
+    """Whether a URL names a local address or a name public DNS cannot serve."""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        return False
+    is_local_name = bool(host) and ":" not in host and ("." not in host or host.endswith(".local"))
+    return is_local_name or _is_local_address(host)
 
 
 def _is_direct_local_request(scope: Scope, headers: Headers) -> bool:
     client = scope.get("client")
     if not client or any(header in headers for header in FORWARDING_HEADERS):
         return False
-    try:
-        return ipaddress.ip_address(client[0]).is_loopback
-    except ValueError:
-        return False
+    # Host and Origin stop websites open in a local browser from reaching the tools,
+    # including through DNS rebinding.
+    origin = headers.get("origin")
+    return (
+        _is_local_address(client[0])
+        and _is_local_host(f"//{headers.get('host', '')}")
+        and (origin is None or _is_local_host(origin))
+    )
 
 
 @asynccontextmanager
 async def mcp_lifespan(api: FastAPI, settings: Settings) -> AsyncIterator[None]:
     """Serve MCP while the API runs."""
     server = build_mcp_server(settings, session_factory_for(api.state, settings))
-    # Stateless JSON responses need no session affinity.
+    # Stateless JSON responses need no session affinity. MCPEndpoint checks hosts itself,
+    # because the SDK only accepts a fixed list of names.
     api.state.mcp_app = server.streamable_http_app(
         streamable_http_path=MCP_PATH,
         stateless_http=True,
         json_response=True,
-        transport_security=_transport_security(settings),
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     try:
         async with server.session_manager.run():
@@ -282,7 +309,7 @@ class MCPEndpoint:
     """ASGI endpoint that authorizes every request, then serves MCP.
 
     With MCP_AUTH_TOKEN set, every request needs it. Without it, only requests made
-    directly from this machine are accepted.
+    directly from this machine or the local network are accepted.
     """
 
     def __init__(self, api: FastAPI) -> None:
@@ -301,7 +328,7 @@ class MCPEndpoint:
                 await mcp_app(dict(scope), receive, send)
                 return
             response = JSONResponse(
-                {"detail": "Set MCP_AUTH_TOKEN to use /mcp from another machine"}, 403
+                {"detail": "Set MCP_AUTH_TOKEN to use /mcp from outside the local network"}, 403
             )
             await response(scope, receive, send)
             return

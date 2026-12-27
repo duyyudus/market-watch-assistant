@@ -15,7 +15,7 @@ The API server includes a middleware configuration in [main.py](../market-watch-
 
 - **Read Operations (`GET`)**: Open and fast, allowing dashboard UI components to pull data without credentials.
 - **Mutating Operations (`POST`, `PATCH`, `PUT`, `DELETE`)**: Guarded by an HTTP middleware requiring a Bearer Authentication token matching the backend `API_AUTH_TOKEN` (configured in `.env`). A missing token yields `401 Unauthorized`, an invalid token `403 Forbidden`, and an unconfigured server-side `API_AUTH_TOKEN` `503 Service Unavailable`.
-- **MCP (`/mcp`)**: Exempt from the write check above. It checks `MCP_AUTH_TOKEN` instead, or accepts only same-machine requests when that is unset; see [section 5](#5-mcp-server-for-other-agents).
+- **MCP (`/mcp`)**: Exempt from the write check above. It checks `MCP_AUTH_TOKEN` instead, or accepts only local network requests when that is unset; see [section 5](#5-mcp-server-for-other-agents).
 - **CORS**: Configured from `api_cors_origins` plus a regex allowing `localhost`/LAN origins on port `5173` (the Vite dev/dashboard port), with credentials enabled.
 
 ---
@@ -89,13 +89,15 @@ All routers are mounted at the root (there is **no** global `/api` prefix); each
 | `get_market_moves` | Recorded price moves, 1-day by default; the latest snapshot per asset, or the full history. |
 | `get_watchlist` | Enabled watchlist entries, optionally with recent matching events. |
 
-**Same machine**: no token is needed when `MCP_AUTH_TOKEN` is unset. With Claude Code:
+**Local network**: this machine and devices on private addresses (such as `192.168.x.x`) need no token when `MCP_AUTH_TOKEN` is unset. With Claude Code:
 
 ```bash
 claude mcp add --transport http market-watch http://localhost:8000/mcp
 ```
 
-**Other machines, Docker, or behind a proxy**: set `MCP_AUTH_TOKEN` in the API server's environment and restart. Every request then needs it, including local ones. Use a different value from `API_AUTH_TOKEN`, which allows writes; `openssl rand -hex 32` generates one. Give the client the URL and an `Authorization: Bearer <MCP_AUTH_TOKEN>` header:
+From another device, use the server's address or local hostname instead of `localhost`.
+
+**From the internet or behind a proxy**: set `MCP_AUTH_TOKEN` in the API server's environment and restart. Every request then needs it, including local ones. Use a different value from `API_AUTH_TOKEN`, which allows writes; `openssl rand -hex 32` generates one. Give the client the URL and an `Authorization: Bearer <MCP_AUTH_TOKEN>` header:
 
 ```bash
 claude mcp add --transport http market-watch http://localhost:8030/mcp --header "Authorization: Bearer $MCP_AUTH_TOKEN"
@@ -105,4 +107,4 @@ Clients that only support OAuth sign-in cannot connect.
 
 **Cost**: each `search_market_news` call makes one paid embedding request. `mcp.search_requests_per_minute` in `settings.yml` caps them per API server process. The other tools only read the database.
 
-**Public access**: always set `MCP_AUTH_TOKEN` first. A proxy on the same machine can make remote requests look local; the server refuses those with forwarding headers, but not every proxy adds them. REST `GET` routes need no token, so a reverse proxy should expose only `/mcp`, over HTTPS.
+**Public access**: always set `MCP_AUTH_TOKEN` first. A proxy, or Docker port forwarding on some setups, can make internet requests look local; the server refuses those with forwarding headers, but not every proxy adds them, and Docker does not. REST `GET` routes need no token, so a reverse proxy should expose only `/mcp`, over HTTPS.

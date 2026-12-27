@@ -162,7 +162,7 @@ The unified Docker build script can run the implemented service targets from the
 - API mutating requests require `API_AUTH_TOKEN`; the dashboard can provide it with
   `VITE_API_AUTH_TOKEN`.
 - `/mcp` serves read-only tools to other agents. It requires `MCP_AUTH_TOKEN` when set, and
-  otherwise accepts only direct requests from the same machine. Keep it read-only, and never accept `API_AUTH_TOKEN` there.
+  otherwise accepts only direct requests from the local network. Keep it read-only, and never accept `API_AUTH_TOKEN` there.
 - Dashboard environment variables include `VITE_API_BASE_URL` and
   `VITE_API_AUTH_TOKEN`. If `VITE_API_BASE_URL` is unset, the dashboard derives
   `http://<current-host>:8000`.
